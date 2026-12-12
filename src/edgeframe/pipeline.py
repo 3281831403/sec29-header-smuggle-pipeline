@@ -13,20 +13,26 @@ DEFAULT_CAPACITY = 8
 
 
 def build(lines, capacity=DEFAULT_CAPACITY, tally=None):
-    """Build the state for a batch of raw lines."""
+    """Build the state for a batch of raw lines.
+
+    ``tally`` (when supplied) meters intake + indexing; the returned state
+    owns a separate tally for questions, matching the counted targets.
+    """
     tally = Tally() if tally is None else tally
+    capacity = int(capacity)
     records, reasons = ingest_mod.read(lines, tally)
     index_obj = index_mod.build(records, tally)
+    rejected = sum(reasons.values())
     return {
-        "capacity": int(capacity),
+        "capacity": capacity,
         "records": records,
         "index": index_obj,
-        "cache": Memo(DEFAULT_CAPACITY),
+        "cache": Memo(capacity),
         "tally": Tally(),
         "stats": {
             "seen": len(lines),
-            "accepted": len(lines),
-            "rejected": 0,
+            "accepted": len(records),
+            "rejected": rejected,
             "reject_reasons": reasons,
             "requests": 0,
             "hits": 0,
@@ -35,10 +41,21 @@ def build(lines, capacity=DEFAULT_CAPACITY, tally=None):
 
 
 def search(state, spec):
-    """Answer one question; ``{"ok": bool, "reason": str, "hits": [...]}``."""
-    rows = query_mod.run(state["index"], state["cache"], spec, state["tally"])
-    state["stats"]["requests"] += 1
-    state["stats"]["hits"] += len(rows)
+    """Answer one question; ``{"ok": bool, "reason": str, "hits": [...]}``.
+
+    Malformed questions are refused before any cache, tally or request/hit
+    counter is touched, so a stream of junk questions leaves the run
+    counters verbatim.
+    """
+    ok, reason = query_mod.valid(spec)
+    if not ok:
+        return {"ok": False, "reason": reason, "hits": []}
+
+    normalized = query_mod.normalize(spec)
+    rows = query_mod.run(state["index"], state["cache"], normalized, state["tally"])
+    stats = state["stats"]
+    stats["requests"] += 1
+    stats["hits"] += len(rows)
     return {"ok": True, "reason": "", "hits": rows}
 
 

@@ -6,10 +6,16 @@ from collections import OrderedDict
 
 
 class Memo:
-    """A small key/value store with a resident cap."""
+    """A small key/value store with a resident cap.
+
+    The cap is enforced after insertion so a capacity of ``0`` really keeps
+    the store empty and no tier can ever hold more than ``capacity`` entries.
+    """
+
+    __slots__ = ("capacity", "_items", "hits", "misses")
 
     def __init__(self, capacity=8):
-        self.capacity = int(capacity)
+        self.capacity = max(0, int(capacity))
         self._items = OrderedDict()
         self.hits = 0
         self.misses = 0
@@ -23,11 +29,13 @@ class Memo:
         return None
 
     def hold(self, key, rows):
+        if self.capacity <= 0:
+            return
         if key in self._items:
             self._items.move_to_end(key)
-        if len(self._items) > self.capacity:
-            self._items.popitem(last=False)
         self._items[key] = rows
+        while len(self._items) > self.capacity:
+            self._items.popitem(last=False)
 
     def stats(self):
         return {"hits": self.hits, "misses": self.misses, "size": len(self._items)}
